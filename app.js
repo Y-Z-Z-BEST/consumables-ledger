@@ -754,6 +754,7 @@ function openSheet(title, bodyHTML, buttons, opts = {}) {
   const mask = $('#mask'), sheet = $('#sheet');
   sheet.innerHTML = `
     <div class="sheet-head">
+      <button class="sheet-back" data-back>‹ 返回</button>
       <h3>${esc(title)}</h3>
       <button class="x" data-close>×</button>
     </div>
@@ -762,6 +763,8 @@ function openSheet(title, bodyHTML, buttons, opts = {}) {
   `;
   mask.classList.add('on');
   $$('[data-close]', sheet).forEach(b => b.onclick = closeSheet);
+  const backBtn = sheet.querySelector('[data-back]');
+  if (backBtn) backBtn.onclick = opts.onBack || closeSheet;
   if (buttons) {
     buttons.forEach((b, i) => {
       const el = sheet.querySelector(`[data-btn="${i}"]`);
@@ -1113,7 +1116,7 @@ function openInvoiceConfirm(info, ids, fileMeta, existing, preselect) {
   openSheet('确认一下', body, [
     ['返回修改', 'ghost', () => openInvoiceSheet(existing, ids, fileMeta)],
     ['确认上传', 'primary', async () => { await commitInvoice(info, ids, fileMeta, existing); }]
-  ], { wide: true });
+  ], { wide: true, onBack: () => openInvoiceSheet(existing, ids, fileMeta) });
 }
 
 function rebuildInvoiceLinks(list) {
