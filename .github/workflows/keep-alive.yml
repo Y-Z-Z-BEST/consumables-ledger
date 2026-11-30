@@ -1,0 +1,25 @@
+name: keep-supabase-awake
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase with a real query
+        run: |
+          code=$(curl -s -o /tmp/out.txt -w '%{http_code}' \
+            -X POST "https://axtugiinakzfgivolbbb.supabase.co/rest/v1/rpc/check_invite" \
+            -H "apikey: sb_publishable_F7PQdg0ibnkogUBeT7bNFQ_sEZ4GtkO" \
+            -H "Authorization: Bearer sb_publishable_F7PQdg0ibnkogUBeT7bNFQ_sEZ4GtkO" \
+            -H "Content-Type: application/json" \
+            -d '{"p_code":"keepalive"}')
+          echo "HTTP $code"
+          cat /tmp/out.txt
+          if [ "$code" != "200" ]; then
+            echo "唤不醒，检查项目是否已暂停"
+            exit 1
+          fi
