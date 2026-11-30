@@ -98,6 +98,8 @@ let S = { lists: [], activeId: null, filter: 'all', query: '' };
 let SEL = new Set();
 let PICK = new Set();
 let VIEW = 'home';   // 'home' = 全部清单总览，'list' = 某份清单里面
+let chatTimer = null;
+let chatPeer = null;
 
 function save() {
   save_quiet();
@@ -935,6 +937,8 @@ function openSheet(title, bodyHTML, buttons, opts = {}) {
   if (opts.wide) sheet.style.maxWidth = '680px';
 }
 function closeSheet() {
+  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
+  chatPeer = null;
   $('#mask').classList.remove('on');
   $('#sheet').innerHTML = '';
   $('#sheet').style.maxWidth = '';
@@ -1853,6 +1857,8 @@ let AUTH_MODE = 'login';
 
 function updateAccountBtn() {
   const b = $('#btnAccount');
+  const fb = $('#btnFriendsTop');
+  if (fb) fb.hidden = !Cloud.user;
   if (!b) return;
   if (Cloud.user) {
     const meta = Cloud.user.user_metadata || {};
@@ -1985,15 +1991,12 @@ function openAccountPanel() {
     </div>
     <div class="warnline" style="color:var(--ok);background:#eef7f1">数据实时存在云端，换个设备登录同一账号就能看到同一份。</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
-      <button class="btn btn-primary btn-sm" id="btnFriends">好友</button>
       <button class="btn btn-ghost btn-sm" id="btnSyncNow">立刻同步一次</button>
       <button class="btn btn-ghost btn-sm" id="btnPushLocal">本机数据推到云端</button>
       <button class="btn btn-danger btn-sm" id="btnSignOut">退出登录</button>
     </div>
   `;
   openSheet('我的账号', body, [['关闭', 'ghost', closeSheet]]);
-
-  $('#btnFriends').onclick = openFriends;
 
   $('#btnSyncNow').onclick = async () => {
     toast('同步中…');
@@ -2051,8 +2054,15 @@ function drawFriendList() {
     <div class="pickrow" style="cursor:default">
       <span class="cbox" style="background:var(--pri-soft);border-color:var(--pri-soft);color:var(--pri)">✓</span>
       <span class="nm">${esc(f.name)}<span style="color:var(--ink-3);font-size:12px"> · ${esc(f.email)}</span></span>
+      <button class="btn btn-ghost btn-sm" data-chat="${f.id}">聊天</button>
       <button class="btn btn-text btn-sm" data-delfriend="${f.id}">移除</button>
     </div>`).join('');
+  box.querySelectorAll('[data-chat]').forEach(b => {
+    b.onclick = () => {
+      const f = FRIENDS.find(x => x.id === b.dataset.chat);
+      if (f) openChat(f);
+    };
+  });
   box.querySelectorAll('[data-delfriend]').forEach(b => {
     b.onclick = async () => {
       const fid = b.dataset.delfriend;
@@ -2092,6 +2102,88 @@ async function doAddFriend() {
     toast('添加失败：' + (e.message || e));
   } finally {
     if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '添加'; }
+  }
+}
+
+/* ================= 聊天 ================= */
+function openChat(friend) {
+  chatPeer = friend;
+  const body = `
+    <div class="chatbox">
+      <div class="chatlist" id="chatList"><div class="chatempty">读消息中…</div></div>
+      <div class="chatinput">
+        <input class="input" id="chatInput" placeholder="说点什么…" autocomplete="off" maxlength="2000">
+        <button class="btn btn-primary btn-sm" id="chatSend" style="flex:none">发送</button>
+      </div>
+    </div>
+  `;
+  openSheet(friend.name, body, [['关闭', 'ghost', closeSheet]]);
+  loadMessages(friend, false);
+  if (chatTimer) clearInterval(chatTimer);
+  chatTimer = setInterval(() => {
+    if (!document.querySelector('#chatList')) { clearInterval(chatTimer); chatTimer = null; return; }
+    loadMessages(friend, true);
+  }, 3000);
+  const sendBtn = $('#chatSend');
+  if (sendBtn) sendBtn.onclick = sendMessage;
+  const inp = $('#chatInput');
+  if (inp) inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+}
+
+async function loadMessages(friend, silent) {
+  if (!cloudActive() || !friend) return;
+  const me = Cloud.user.id;
+  const { data, error } = await Cloud.sb
+    .from('messages')
+    .select('id,sender_id,body,created_at')
+    .or(`and(sender_id.eq.${me},receiver_id.eq.${friend.id}),and(sender_id.eq.${friend.id},receiver_id.eq.${me})`)
+    .order('created_at', { ascending: true })
+    .limit(200);
+  if (error) {
+    if (!silent) toast('读消息失败：' + error.message);
+    return;
+  }
+  renderMessages(data || []);
+}
+
+function renderMessages(msgs) {
+  const box = $('#chatList');
+  if (!box) return;
+  if (!msgs.length) {
+    box.innerHTML = `<div class="chatempty">还没有消息，说点什么吧</div>`;
+    return;
+  }
+  const me = Cloud.user.id;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.innerHTML = msgs.map(m => {
+    const mine = m.sender_id === me;
+    const d = new Date(m.created_at);
+    const hh = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return `<div class="msg ${mine ? 'me' : 'them'}">${esc(m.body)}<span class="t">${hh}</span></div>`;
+  }).join('');
+  if (nearBottom || !box.dataset.drawn) box.scrollTop = box.scrollHeight;
+  box.dataset.drawn = '1';
+}
+
+async function sendMessage() {
+  const inp = $('#chatInput');
+  if (!inp || !chatPeer || !cloudActive()) return;
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  try {
+    const { error } = await Cloud.sb.from('messages').insert({
+      sender_id: Cloud.user.id,
+      receiver_id: chatPeer.id,
+      body: text
+    });
+    if (error) throw error;
+    await loadMessages(chatPeer, true);
+  } catch (e) {
+    toast('发送失败：' + (e.message || e));
+    inp.value = text;
   }
 }
 
@@ -2146,6 +2238,7 @@ $('#btnUploadInv').addEventListener('click', openInvoiceFromSelection);
 $('#btnExport').addEventListener('click', doExport);
 $('#btnListMenu').addEventListener('click', openListMenu);
 $('#btnAccount').addEventListener('click', openAccount);
+$('#btnFriendsTop').addEventListener('click', openFriends);
 
 load();
 render();

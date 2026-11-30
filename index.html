@@ -385,6 +385,26 @@ main.board{padding-top:22px}
 .confirm-list em{font-style:normal;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px 8px}
 .warnline{font-size:12.5px;color:var(--short);background:#fdf6ea;border-radius:8px;padding:8px 11px;line-height:1.5}
 
+/* ---------- 聊天 ---------- */
+.chatbox{display:flex;flex-direction:column;gap:10px}
+.chatlist{
+  height:46vh;min-height:250px;max-height:430px;overflow-y:auto;
+  display:flex;flex-direction:column;gap:7px;padding:6px 2px;
+}
+.msg{
+  max-width:78%;padding:8px 12px;border-radius:13px;font-size:13.5px;line-height:1.5;
+  word-break:break-word;white-space:pre-wrap;
+}
+.msg.me{align-self:flex-end;background:var(--pri);color:#fff;border-bottom-right-radius:4px}
+.msg.them{align-self:flex-start;background:#eef0ec;color:var(--ink);border-bottom-left-radius:4px}
+.msg .t{display:block;font-size:10.5px;opacity:.6;margin-top:3px}
+.chatinput{display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.chatempty{text-align:center;color:var(--ink-3);font-size:13px;padding:30px 0}
+.badge{
+  display:inline-block;min-width:16px;height:16px;line-height:16px;padding:0 4px;
+  border-radius:8px;background:var(--miss);color:#fff;font-size:10.5px;text-align:center;margin-left:5px;
+}
+
 /* ---------- 提示条 ---------- */
 .toast{
   position:fixed;left:50%;top:70px;transform:translate(-50%,-20px);z-index:120;
@@ -439,6 +459,7 @@ main.board{padding-top:22px}
       <button class="btn btn-ghost btn-sm" id="btnListMenu" title="清单设置">⋯</button>
       <button class="btn btn-primary btn-sm" id="btnExport">导出</button>
       <button class="btn btn-ghost btn-sm" id="btnAccount" title="账号">登录</button>
+      <button class="btn btn-ghost btn-sm" id="btnFriendsTop" title="好友与聊天" hidden>好友</button>
     </div>
   </div>
 </header>
