@@ -113,12 +113,7 @@ function load() {
       S.activeId = o.activeId || (S.lists[0] && S.lists[0].id) || null;
     }
   } catch (e) { console.warn('读取本地数据失败', e); }
-  if (!S.lists.length) {
-    const l = newList('我的第一份清单');
-    S.lists.push(l);
-    S.activeId = l.id;
-    save();
-  }
+  if (!S.lists.some(l => l.id === S.activeId)) S.activeId = S.lists[0] ? S.lists[0].id : null;
 }
 
 function newList(name) {
@@ -698,7 +693,7 @@ function render() {
 
   const intake = $('#intake');
   if (isHome) { if (intake) intake.hidden = true; renderHome(); updateSelbar(); return; }
-  if (!list) return;
+  if (!list) { VIEW = 'home'; renderHome(); updateSelbar(); return; }
 
   if (intake) intake.hidden = !canEditList(list.id);
 
@@ -1579,9 +1574,12 @@ async function deleteList(list, allDone, st, su) {
     try { await Cloud.sb.storage.from('ledger').remove(paths); } catch (e) { /* 忽略 */ }
   }
 
+  if (cloudActive()) {
+    try { await Cloud.sb.from('lists').delete().eq('id', list.id); }
+    catch (e) { console.warn('云端删除失败', e); }
+  }
   S.lists = S.lists.filter(l => l.id !== list.id);
-  if (!S.lists.length) S.lists.push(newList('新建清单'));
-  S.activeId = S.lists[0].id;
+  S.activeId = S.lists[0] ? S.lists[0].id : null;
   VIEW = 'home';
   SEL.clear();
   save();
