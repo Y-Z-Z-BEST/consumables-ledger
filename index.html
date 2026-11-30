@@ -201,6 +201,11 @@ main.board{padding-top:22px}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .item-spec.blank{opacity:.45}
+.item-price{
+  margin:0;font-size:12px;color:var(--pri);font-weight:600;
+  font-variant-numeric:tabular-nums;letter-spacing:.1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 .item-qty{display:flex;align-items:baseline;gap:5px;margin-top:1px}
 .item-qty b{font-size:24px;font-weight:660;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.6px}
 .item-qty .slash{color:var(--ink-3);font-size:15px}
@@ -456,10 +461,10 @@ main.board{padding-top:22px}
 <details class="intake wrap" id="intake">
   <summary>录入耗材表 <span class="hint">粘贴 Excel 两列，或上传 CSV / TXT</span></summary>
   <div class="intake-body">
-    <textarea class="paste" id="pasteArea" placeholder="每行一条，名称和数量之间用 Tab 或空格隔开：&#10;M3螺丝-10mm    200&#10;A4复印纸    5&#10;杜邦线 20cm 母对母 40根"></textarea>
+    <textarea class="paste" id="pasteArea" placeholder="从 Excel 里框选整张表直接粘进来，或者上传 .xlsx / .csv。带表头的话妾身会自己认列：&#10;品名	商品型号	单价	数量	总价	链接&#10;M3 不锈钢螺丝	10mm	0.12	200	24.00	https://...&#10;A4 复印纸	70g 500张/包	25.00	5	125.00	https://...&#10;&#10;只写「名称 数量」两列也能用。"></textarea>
     <div class="intake-row">
       <label class="file-btn" for="fileInput">选择文件</label>
-      <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden>
+      <input type="file" id="fileInput" accept=".csv,.txt,.tsv,.xlsx,.xls,.xlsm" hidden>
       <button class="btn btn-primary" id="btnParse">解析并分类</button>
       <button class="btn btn-text" id="btnClearPaste">清空</button>
     </div>
@@ -477,7 +482,8 @@ main.board{padding-top:22px}
 <div class="mask" id="mask"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
 
+<script src="vendor/xlsx.full.min.js?v=1"></script>
 <script src="vendor/supabase.js?v=1"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

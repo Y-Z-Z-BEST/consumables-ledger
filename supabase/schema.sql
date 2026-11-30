@@ -4,7 +4,12 @@
 -- 只需跑一次。重复跑也不会报错（都带 if not exists / on conflict）。
 -- ============================================================
 
+alter table public.items add column if not exists price numeric;
+alter table public.items add column if not exists total numeric;
+alter table public.items add column if not exists link text;
+
 -- ---------- 1. 数据表 ----------
+-- 注：items 的 price/total/link 是后加的，用上面的 ALTER 补列
 
 create table if not exists public.members (
   id uuid primary key references auth.users(id) on delete cascade,

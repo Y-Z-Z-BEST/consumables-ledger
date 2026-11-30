@@ -259,7 +259,10 @@ async function pushOneList(list) {
     const { error } = await sb.from('items').upsert(list.items.map((it, i) => ({
       id: it.id, list_id: list.id, name: it.name, spec: it.spec || '',
       unit: it.unit || '件', qty: it.qty, got: it.got,
-      category: it.category || '其他', note: it.note || '', position: i
+      category: it.category || '其他', note: it.note || '', position: i,
+      price: it.price === '' || it.price == null ? null : Number(it.price),
+      total: it.total === '' || it.total == null ? null : Number(it.total),
+      link: it.link || null
     })));
     if (error) throw error;
   }
@@ -344,6 +347,9 @@ async function pullAll() {
       id: r.id, name: r.name, spec: r.spec || '', unit: r.unit || '件',
       qty: Number(r.qty) || 0, got: Number(r.got) || 0,
       category: r.category || '其他', note: r.note || '',
+      price: r.price == null ? '' : Number(r.price),
+      total: r.total == null ? '' : Number(r.total),
+      link: r.link || '',
       photos: [], invoiceId: null
     };
     L.items.push(rec);
@@ -420,13 +426,23 @@ function classify(name, spec) {
 
 /* ================= 表格解析 ================= */
 const HEAD_MAP = {
-  name: ['名称', '品名', '物品', '物料', '商品', '耗材', '产品', '货品', 'name'],
+  name: ['品名', '名称', '物品', '物料', '耗材', '产品', '货品', 'name'],
+  spec: ['型号', '规格', '尺寸', '参数', '说明'],
+  price: ['单价', '价格', '售价', 'price'],
   qty: ['数量', '数目', '订购', '采购数', '个数', '套数', 'num', 'qty', 'count'],
-  spec: ['规格', '型号', '尺寸', '参数', '说明'],
+  total: ['总价', '小计', '合计', '金额', 'total'],
+  link: ['链接', '网址', 'url', 'link', '购买'],
   unit: ['单位', 'unit'],
   cat: ['分类', '类别', '种类', 'cat'],
   note: ['备注', '用途', 'note']
 };
+
+function numOrEmpty(v) {
+  const s = String(v == null ? '' : v).replace(/[^\d.\-]/g, '');
+  if (!s) return '';
+  const n = parseFloat(s);
+  return isFinite(n) ? n : '';
+}
 
 function splitCsvLine(line) {
   const out = [];
@@ -456,7 +472,7 @@ function parseLine(line) {
     if (m2) { qty = parseFloat(m2[2]) || 1; s = m2[1]; }
   }
   s = s.replace(/\s{2,}/g, ' ').replace(/^[-–—:：,，、|]+|[-–—:：,，、|]+$/g, '').trim();
-  return { name: s || line.trim(), spec: '', qty, unit };
+  return { name: s || line.trim(), spec: '', qty, unit, price: '', total: '', link: '' };
 }
 
 function parseInput(text) {
@@ -479,10 +495,15 @@ function parseInput(text) {
   if (isHeader) {
     header = {};
     rows[0].forEach((c, i) => {
-      const lc = c.toLowerCase();
+      const lc = String(c).toLowerCase().trim();
+      let bestKey = null, bestLen = 0;
       for (const [key, list] of Object.entries(HEAD_MAP)) {
-        if (list.some(k => lc.includes(k.toLowerCase()))) { if (!(key in header)) header[key] = i; break; }
+        for (const k of list) {
+          const kk = k.toLowerCase();
+          if (lc.includes(kk) && kk.length > bestLen) { bestKey = key; bestLen = kk.length; }
+        }
       }
+      if (bestKey && !(bestKey in header)) header[bestKey] = i;
     });
     rows = rows.slice(1);
   } else if (rows[0].length === 1) {
@@ -492,7 +513,7 @@ function parseInput(text) {
   const out = [];
   for (const r of rows) {
     if (!r || !r.length) continue;
-    let name, qty, spec, unit, cat, note;
+    let name, qty, spec, unit, cat, note, price = '', total = '', link = '';
     if (header) {
       name = r[header.name] || '';
       qty = parseFloat(r[header.qty]) || 1;
@@ -500,6 +521,9 @@ function parseInput(text) {
       unit = r[header.unit] || '';
       cat = r[header.cat] || '';
       note = r[header.note] || '';
+      if (header.price != null) price = numOrEmpty(r[header.price]);
+      if (header.total != null) total = numOrEmpty(r[header.total]);
+      if (header.link != null) link = String(r[header.link] || '').trim();
     } else {
       name = r[0] || '';
       qty = parseFloat(r[1]) || 1;
@@ -519,7 +543,8 @@ function parseInput(text) {
       qty: qty > 0 ? qty : 1,
       unit: unit ? String(unit).trim() : '',
       cat: cat ? String(cat).trim() : '',
-      note: note ? String(note).trim() : ''
+      note: note ? String(note).trim() : '',
+      price, total, link
     });
   }
   return out;
@@ -668,6 +693,17 @@ function render() {
   updateSelbar();
 }
 
+const money = n => '¥' + (Math.round(Number(n) * 100) / 100);
+
+function priceLine(it) {
+  const has = v => v !== '' && v != null && isFinite(Number(v));
+  if (!has(it.price) && !has(it.total)) return '';
+  const parts = [];
+  if (has(it.price)) parts.push(money(it.price));
+  if (has(it.total)) parts.push('合计 ' + money(it.total));
+  return `<p class="item-price">${esc(parts.join(' · '))}</p>`;
+}
+
 function cardHTML(list, it) {
   const state = itemState(it);
   const gap = Math.max(0, it.qty - it.got);
@@ -679,6 +715,7 @@ function cardHTML(list, it) {
     <div class="pick" data-act="pick" data-id="${it.id}">✓</div>
     <h3 class="item-name">${esc(it.name)}</h3>
     <p class="item-spec ${it.spec ? '' : 'blank'}">${it.spec ? esc(it.spec) : '未填型号'}</p>
+    ${priceLine(it)}
     <div class="item-qty">
       <b>${it.got}</b><span class="slash">/</span><span class="need">${it.qty}</span>
       <span class="unit">${esc(it.unit || '件')}</span>
@@ -767,7 +804,10 @@ $('#btnParse').addEventListener('click', () => {
       category: cat,
       photos: [],
       invoiceId: null,
-      note: r.note || ''
+      note: r.note || '',
+      price: r.price === '' || r.price == null ? '' : r.price,
+      total: r.total === '' || r.total == null ? '' : r.total,
+      link: r.link || ''
     });
     added++;
   }
@@ -781,13 +821,35 @@ $('#btnParse').addEventListener('click', () => {
 
 $('#btnClearPaste').addEventListener('click', () => { $('#pasteArea').value = ''; });
 
-$('#fileInput').addEventListener('change', e => {
+$('#fileInput').addEventListener('change', async e => {
   const f = e.target.files[0];
   if (!f) return;
-  const r = new FileReader();
-  r.onload = () => { $('#pasteArea').value = r.result; toast('已读入：' + f.name); };
-  r.readAsText(f, 'utf-8');
   e.target.value = '';
+
+  if (/\.(xlsx|xls|xlsm)$/i.test(f.name)) {
+    if (!window.XLSX) { toast('Excel 解析库没加载起来，检查 vendor/xlsx.full.min.js'); return; }
+    try {
+      const buf = await f.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+      const tsv = rows.map(r => r.map(c => String(c == null ? '' : c)).join('\t')).join('\n');
+      $('#pasteArea').value = tsv;
+      $('#intake').open = true;
+      toast(`已读入「${wb.SheetNames[0]}」${rows.length} 行，确认无误再点「解析并分类」`);
+    } catch (err) {
+      toast('读 Excel 失败：' + err.message);
+    }
+    return;
+  }
+
+  const r = new FileReader();
+  r.onload = () => {
+    $('#pasteArea').value = r.result;
+    $('#intake').open = true;
+    toast('已读入：' + f.name);
+  };
+  r.readAsText(f, 'utf-8');
 });
 
 /* ================= 弹窗骨架 ================= */
@@ -840,6 +902,19 @@ function openItem(id) {
       <div class="field"><label>单位</label><input class="input" id="edUnit" value="${esc(it.unit || '件')}"></div>
     </div>
 
+    <div class="row2">
+      <div class="field"><label>单价（元）</label><input class="input" id="edPrice" type="number" step="0.01" value="${it.price === '' || it.price == null ? '' : it.price}" placeholder="可不填"></div>
+      <div class="field"><label>总价（元）</label><input class="input" id="edTotal" type="number" step="0.01" value="${it.total === '' || it.total == null ? '' : it.total}" placeholder="可不填"></div>
+    </div>
+
+    <div class="field">
+      <label>购买链接</label>
+      <div style="display:flex;gap:8px">
+        <input class="input" id="edLink" value="${esc(it.link || '')}" placeholder="https://...">
+        <button class="btn btn-ghost btn-sm" id="edLinkOpen" style="flex:none">打开</button>
+      </div>
+    </div>
+
     <div class="field">
       <label>数量</label>
       <div class="stepper-line">
@@ -888,6 +963,9 @@ function openItem(id) {
     it.qty = Math.max(0, parseFloat($('#edQty').value) || 0);
     it.got = Math.max(0, parseFloat($('#edGot').value) || 0);
     it.note = $('#edNote').value.trim();
+    it.price = $('#edPrice').value === '' ? '' : (parseFloat($('#edPrice').value) || 0);
+    it.total = $('#edTotal').value === '' ? '' : (parseFloat($('#edTotal').value) || 0);
+    it.link = $('#edLink').value.trim();
     list.updatedAt = Date.now();
     save(); closeSheet(); render();
   }]]);
@@ -900,6 +978,13 @@ function openItem(id) {
     inp.value = v;
   });
   $('#btnFull').onclick = () => { $('#edGot').value = $('#edQty').value; };
+
+  const linkBtn = $('#edLinkOpen');
+  if (linkBtn) linkBtn.onclick = () => {
+    const u = $('#edLink').value.trim();
+    if (!u) { toast('还没填链接'); return; }
+    window.open(u, '_blank', 'noopener');
+  };
 
   // 传照片
   const thumbs = $('#thumbs');
@@ -1375,16 +1460,21 @@ async function buildEntries(list) {
     addFile(`${root}/发票/${name}`, blob);
   }
 
-  const head = ['分类', '物品名称', '规格型号', '需求数量', '单位', '已到货', '缺口', '是否齐全', '实物照片数', '发票号码', '开票日期', '金额', '供应商', '备注'];
+  const head = ['分类', '物品名称', '规格型号', '单价', '需求数量', '单位', '总价', '已到货', '缺口', '是否齐全', '实物照片数', '发票号码', '开票日期', '发票金额', '供应商', '购买链接', '备注'];
   const lines = [head.join(',')];
   for (const it of list.items) {
     const v = invoiceOf(list, it.invoiceId);
     lines.push([
-      it.category, it.name, it.spec, it.qty, it.unit, it.got,
+      it.category, it.name, it.spec,
+      it.price === '' || it.price == null ? '' : it.price,
+      it.qty, it.unit,
+      it.total === '' || it.total == null ? '' : it.total,
+      it.got,
       Math.max(0, it.qty - it.got),
       isComplete(it) ? '是' : '否',
       it.photos.length,
       v ? v.number : '', v ? v.date : '', v ? v.amount : '', v ? v.supplier : '',
+      it.link || '',
       it.note || ''
     ].map(csvCell).join(','));
   }
@@ -1757,7 +1847,10 @@ function loadDemo() {
       category: classify(name, spec),
       photos: [],
       invoiceId: null,
-      note: ''
+      note: '',
+      price: '',
+      total: '',
+      link: ''
     });
   }
   list.updatedAt = Date.now();
