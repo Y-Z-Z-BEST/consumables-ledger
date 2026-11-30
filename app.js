@@ -249,6 +249,12 @@ async function pushOneList(list) {
   });
   if (e0) throw e0;
 
+  // 确保创建人在成员表里有 owner 记录
+  await sb.from('list_members').upsert(
+    { list_id: list.id, user_id: Cloud.user.id, role: 'owner' },
+    { onConflict: 'list_id,user_id' }
+  );
+
   // --- 物品 ---
   const localItemIds = list.items.map(i => i.id);
   const { data: cloudItems } = await sb.from('items').select('id').eq('list_id', list.id);
@@ -332,6 +338,7 @@ async function pullAll() {
     name: l.name,
     date: l.list_date || today(),
     note: l.note || '',
+    createdBy: l.created_by || null,
     createdAt: l.created_at ? new Date(l.created_at).getTime() : Date.now(),
     updatedAt: l.updated_at ? new Date(l.updated_at).getTime() : Date.now(),
     items: [],
@@ -392,8 +399,62 @@ async function pullAll() {
   S.lists = lists;
   if (!S.lists.some(l => l.id === S.activeId)) S.activeId = S.lists[0] ? S.lists[0].id : null;
   save_quiet();
+  await loadSocial();
   return true;
 }
+
+/* ================= 好友与清单成员 ================= */
+let FRIENDS = [];
+let MEMBERS = {};
+let ROLES = {};
+
+const ROLE_LABEL = { owner: '创建人', full: '完全访问', edit: '可编辑', upload: '仅可上传' };
+
+async function loadSocial() {
+  FRIENDS = [];
+  MEMBERS = {};
+  ROLES = {};
+  if (!cloudActive()) return;
+  const myId = Cloud.user.id;
+
+  try {
+    const { data: fr } = await Cloud.sb.from('friendships').select('friend_id').eq('user_id', myId);
+    const fids = (fr || []).map(r => r.friend_id);
+    if (fids.length) {
+      const { data: ms } = await Cloud.sb.from('members').select('id, display_name, email').in('id', fids);
+      FRIENDS = (ms || []).map(m => ({ id: m.id, name: m.display_name || m.email || '好友', email: m.email || '' }));
+    }
+  } catch (e) { console.warn('好友加载失败', e); }
+
+  try {
+    const { data, error } = await Cloud.sb.from('list_members').select('list_id, user_id, role');
+    if (!error) {
+      const need = new Set();
+      for (const r of (data || [])) {
+        (MEMBERS[r.list_id] = MEMBERS[r.list_id] || []).push({ userId: r.user_id, role: r.role, name: '' });
+        if (r.user_id === myId) ROLES[r.list_id] = r.role;
+        need.add(r.user_id);
+      }
+      if (need.size) {
+        const { data: ms } = await Cloud.sb.from('members').select('id, display_name, email').in('id', Array.from(need));
+        const map = {};
+        for (const m of (ms || [])) map[m.id] = m.display_name || m.email || '成员';
+        for (const k in MEMBERS) for (const m of MEMBERS[k]) m.name = map[m.userId] || '成员';
+      }
+    }
+  } catch (e) { console.warn('成员加载失败', e); }
+}
+
+function roleOf(listId) {
+  if (ROLES[listId]) return ROLES[listId];
+  const l = S.lists.find(x => x.id === listId);
+  if (l && Cloud.user && l.createdBy === Cloud.user.id) return 'owner';
+  return null;
+}
+
+function canEditList(listId) { return ['owner', 'full', 'edit'].includes(roleOf(listId)); }
+function canManageList(listId) { return ['owner', 'full'].includes(roleOf(listId)); }
+function canSeeList(listId) { return !!roleOf(listId); }
 
 /* ================= 分类词典 ================= */
 const CAT_DICT = [
@@ -631,14 +692,15 @@ function render() {
   $('#stats').hidden = isHome;
   const filters = document.querySelector('.filters');
   if (filters) filters.hidden = isHome;
-  const intake = $('#intake');
-  if (intake) intake.hidden = isHome;
   const brand = $('#brandText');
   if (brand) brand.textContent = isHome ? '耗材采购台账' : (list ? list.name : '耗材采购台账');
   document.title = isHome ? '耗材采购台账' : (list ? list.name + ' · 耗材采购台账' : '耗材采购台账');
 
-  if (isHome) { renderHome(); updateSelbar(); return; }
+  const intake = $('#intake');
+  if (isHome) { if (intake) intake.hidden = true; renderHome(); updateSelbar(); return; }
   if (!list) return;
+
+  if (intake) intake.hidden = !canEditList(list.id);
 
   // 统计
   const st = stats(list);
@@ -890,7 +952,9 @@ function openItem(id) {
   if (!it) return;
   const inv = invoiceOf(list, it.invoiceId);
 
+  const ro = !canEditList(list.id);
   const body = `
+    <div id="edFields" style="display:flex;flex-direction:column;gap:15px">
     <div class="row2">
       <div class="field"><label>物品名称</label><input class="input" id="edName" value="${esc(it.name)}"></div>
       <div class="field"><label>型号 / 规格</label><input class="input" id="edSpec" value="${esc(it.spec)}" placeholder="如 10mm"></div>
@@ -951,11 +1015,12 @@ function openItem(id) {
       <label>备注</label>
       <input class="input" id="edNote" value="${esc(it.note || '')}" placeholder="可不填">
     </div>
+    </div>
 
-    <button class="btn btn-danger btn-sm" id="btnDelItem" style="align-self:flex-start">删除这项物品</button>
+    ${ro ? '' : `<button class="btn btn-danger btn-sm" id="btnDelItem" style="align-self:flex-start">删除这项物品</button>`}
   `;
 
-  openSheet(it.name, body, [['完成', 'primary', () => {
+  const saveItem = () => {
     it.name = $('#edName').value.trim() || it.name;
     it.spec = $('#edSpec').value.trim();
     it.category = $('#edCat').value;
@@ -968,7 +1033,16 @@ function openItem(id) {
     it.link = $('#edLink').value.trim();
     list.updatedAt = Date.now();
     save(); closeSheet(); render();
-  }]]);
+  };
+
+  openSheet(it.name, body, ro
+    ? [['关闭', 'ghost', closeSheet]]
+    : [['完成', 'primary', saveItem]]);
+
+  if (ro) {
+    $$('#edFields input, #edFields select').forEach(el => { el.disabled = true; });
+    $$('#edFields input, #edFields select').forEach(el => { el.style.background = '#f6f7f4'; });
+  }
 
   // 数量步进
   $$('[data-step]').forEach(b => b.onclick = () => {
@@ -1042,7 +1116,8 @@ function openItem(id) {
     startInvoiceFlow([it.id], inv);
   };
 
-  $('#btnDelItem').onclick = async () => {
+  const delBtn = $('#btnDelItem');
+  if (delBtn) delBtn.onclick = async () => {
     if (!confirm('删除「' + it.name + '」？照片和发票关联会一并清掉。')) return;
     const paths = [];
     for (const p of it.photos) {
@@ -1335,7 +1410,13 @@ function openListMenu() {
       <div class="kv"><span>物品</span><b>${st.total} 项，已齐 ${st.done} 项，缺 ${st.short} 件</b></div>
       <div class="kv"><span>凭证</span><b>${su.photos} 张实物照，${su.invs} 张发票</b></div>
       <div class="kv"><span>占用</span><b>${fmtSize(su.bytes)}</b></div>
+      <div class="kv"><span>我的权限</span><b>${ROLE_LABEL[roleOf(list.id) || (cloudActive() ? '—' : '本机')] || (cloudActive() ? '—' : '本机模式')}</b></div>
     </div>
+    ${cloudActive() ? `<div class="field">
+      <div class="sec-title">一起整理的人 <span class="n" id="mbCount"></span></div>
+      <div class="picklist" id="mbList" style="max-height:220px"></div>
+      ${canManageList(list.id) ? `<button class="btn btn-ghost btn-sm" id="btnInvite" style="align-self:flex-start">邀请好友</button>` : ''}
+    </div>` : ''}
     ${allDone
       ? `<div class="warnline" style="color:var(--ok);background:#eef7f1">这份清单已经全部齐全，可以放心删除，把空间腾出来。</div>`
       : `<div class="warnline">还有 ${st.total - st.done} 项没齐。现在删也能删，但没齐的东西会一起没掉。</div>`}
@@ -1353,7 +1434,127 @@ function openListMenu() {
     }]
   ], { wide: true });
 
+  if (cloudActive()) {
+    drawMemberList(list);
+    const inv = $('#btnInvite');
+    if (inv) inv.onclick = () => openInviteSheet(list);
+  }
   $('#btnDelList').onclick = () => deleteList(list, allDone, st, su);
+}
+
+function drawMemberList(list) {
+  const box = $('#mbList');
+  if (!box) return;
+  const arr = MEMBERS[list.id] || [];
+  const manage = canManageList(list.id);
+  const cnt = $('#mbCount');
+  if (cnt) cnt.textContent = arr.length ? arr.length + ' 位' : '';
+  if (!arr.length) {
+    box.innerHTML = `<div class="inv-empty">还没邀请别人，点下面「邀请好友」</div>`;
+    return;
+  }
+  box.innerHTML = arr.map(m => {
+    const isMe = Cloud.user && m.userId === Cloud.user.id;
+    const canChange = manage && m.role !== 'owner' && !isMe;
+    const roleUI = canChange
+      ? `<select class="input" data-mb-role="${m.userId}" style="width:auto;flex:none;padding:4px 8px;font-size:12.5px">
+           ${['full', 'edit', 'upload'].map(r => `<option value="${r}" ${r === m.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}
+         </select>`
+      : `<span class="cat-mini">${ROLE_LABEL[m.role] || m.role}</span>`;
+    return `<div class="pickrow" style="cursor:default">
+      <span class="nm">${esc(m.name)}${isMe ? '（我）' : ''}</span>
+      ${roleUI}
+      ${canChange ? `<button class="btn btn-text btn-sm" data-mb-del="${m.userId}">移除</button>` : ''}
+    </div>`;
+  }).join('');
+
+  box.querySelectorAll('[data-mb-role]').forEach(sel => {
+    sel.onchange = async () => {
+      try {
+        const { error } = await Cloud.sb.from('list_members')
+          .update({ role: sel.value })
+          .eq('list_id', list.id).eq('user_id', sel.dataset.mbRole);
+        if (error) throw error;
+        await loadSocial();
+        drawMemberList(list);
+        render();
+        toast('权限已改成「' + ROLE_LABEL[sel.value] + '」');
+      } catch (e) { toast('改权限失败：' + (e.message || e)); }
+    };
+  });
+
+  box.querySelectorAll('[data-mb-del]').forEach(btn => {
+    btn.onclick = async () => {
+      const uid2 = btn.dataset.mbDel;
+      const m = arr.find(x => x.userId === uid2);
+      if (!confirm('把「' + (m ? m.name : '这位') + '」移出这份清单？')) return;
+      try {
+        const { error } = await Cloud.sb.from('list_members')
+          .delete().eq('list_id', list.id).eq('user_id', uid2);
+        if (error) throw error;
+        await loadSocial();
+        drawMemberList(list);
+        toast('已移出');
+      } catch (e) { toast('移出失败：' + (e.message || e)); }
+    };
+  });
+}
+
+function openInviteSheet(list) {
+  const existing = new Set((MEMBERS[list.id] || []).map(m => m.userId));
+  const avail = FRIENDS.filter(f => !existing.has(f.id));
+  const chosen = new Set();
+
+  if (!avail.length) {
+    openSheet('邀请一起整理', `<div class="inv-empty">没有能邀请的好友。<br>先去「账号 → 好友」把对方加进来，或者对方已经在这份清单里了。</div>`,
+      [['知道了', 'ghost', closeSheet]]);
+    return;
+  }
+
+  const body = `
+    <div class="field">
+      <div class="sec-title">选好友 <span class="n">${avail.length} 位可选</span></div>
+      <div class="picklist" id="ivList" style="max-height:260px">
+        ${avail.map(f => `<div class="pickrow" data-iv="${f.id}">
+          <span class="cbox">✓</span>
+          <span class="nm">${esc(f.name)}</span>
+        </div>`).join('')}
+      </div>
+    </div>
+    <div class="field">
+      <label>给他们什么权限</label>
+      <select class="input" id="ivRole">
+        <option value="edit">可编辑 —— 能加物品、改数量、传凭证</option>
+        <option value="upload">仅可上传 —— 只能传实物照和发票</option>
+        <option value="full">完全访问 —— 等同创建人，还能管成员</option>
+      </select>
+    </div>
+  `;
+
+  openSheet('邀请一起整理', body, [
+    ['取消', 'ghost', closeSheet],
+    ['邀请', 'primary', async () => {
+      if (!chosen.size) { toast('至少选一位'); return; }
+      const role = $('#ivRole').value;
+      const rows = Array.from(chosen).map(uid2 => ({ list_id: list.id, user_id: uid2, role }));
+      try {
+        const { error } = await Cloud.sb.from('list_members').upsert(rows, { onConflict: 'list_id,user_id' });
+        if (error) throw error;
+        await loadSocial();
+        closeSheet();
+        openListMenu();
+        toast(`已邀请 ${rows.length} 位，权限：${ROLE_LABEL[role]}`);
+      } catch (e) { toast('邀请失败：' + (e.message || e)); }
+    }]
+  ], { wide: true });
+
+  $('#ivList').addEventListener('click', e => {
+    const row = e.target.closest('[data-iv]');
+    if (!row) return;
+    const id = row.dataset.iv;
+    if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
+    row.classList.toggle('on', chosen.has(id));
+  });
 }
 
 async function deleteList(list, allDone, st, su) {
@@ -1786,12 +1987,15 @@ function openAccountPanel() {
     </div>
     <div class="warnline" style="color:var(--ok);background:#eef7f1">数据实时存在云端，换个设备登录同一账号就能看到同一份。</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" id="btnFriends">好友</button>
       <button class="btn btn-ghost btn-sm" id="btnSyncNow">立刻同步一次</button>
       <button class="btn btn-ghost btn-sm" id="btnPushLocal">本机数据推到云端</button>
       <button class="btn btn-danger btn-sm" id="btnSignOut">退出登录</button>
     </div>
   `;
   openSheet('我的账号', body, [['关闭', 'ghost', closeSheet]]);
+
+  $('#btnFriends').onclick = openFriends;
 
   $('#btnSyncNow').onclick = async () => {
     toast('同步中…');
@@ -1810,6 +2014,87 @@ function openAccountPanel() {
     closeSheet();
     toast('已退出');
   };
+}
+
+/* ================= 好友界面 ================= */
+function openFriends() {
+  if (!cloudActive()) { toast('先登录才能加好友'); return; }
+  const body = `
+    <div class="field">
+      <label>加好友（填对方注册用的邮箱）</label>
+      <div style="display:flex;gap:8px">
+        <input class="input" id="frEmail" placeholder="friend@example.com">
+        <button class="btn btn-primary btn-sm" id="frAdd" style="flex:none">添加</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="sec-title">我的好友 <span class="n" id="frCount">${FRIENDS.length} 位</span></div>
+      <div class="picklist" id="frList" style="max-height:280px"></div>
+    </div>
+  `;
+  openSheet('好友', body, [['关闭', 'ghost', closeSheet]]);
+  drawFriendList();
+  const addBtn = $('#frAdd');
+  if (addBtn) addBtn.onclick = doAddFriend;
+  const em = $('#frEmail');
+  if (em) em.addEventListener('keydown', e => { if (e.key === 'Enter') doAddFriend(); });
+}
+
+function drawFriendList() {
+  const box = $('#frList');
+  if (!box) return;
+  const cnt = $('#frCount');
+  if (cnt) cnt.textContent = FRIENDS.length + ' 位';
+  if (!FRIENDS.length) {
+    box.innerHTML = `<div class="inv-empty">还没有好友，上面输入对方的注册邮箱加一个</div>`;
+    return;
+  }
+  box.innerHTML = FRIENDS.map(f => `
+    <div class="pickrow" style="cursor:default">
+      <span class="cbox" style="background:var(--pri-soft);border-color:var(--pri-soft);color:var(--pri)">✓</span>
+      <span class="nm">${esc(f.name)}<span style="color:var(--ink-3);font-size:12px"> · ${esc(f.email)}</span></span>
+      <button class="btn btn-text btn-sm" data-delfriend="${f.id}">移除</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-delfriend]').forEach(b => {
+    b.onclick = async () => {
+      const fid = b.dataset.delfriend;
+      const f = FRIENDS.find(x => x.id === fid);
+      if (!confirm('把「' + (f ? f.name : '这位') + '」从好友里移除？')) return;
+      try {
+        await Cloud.sb.rpc('remove_friend', { p_friend: fid });
+        await loadSocial();
+        drawFriendList();
+        toast('已移除');
+      } catch (e) { toast('移除失败：' + (e.message || e)); }
+    };
+  });
+}
+
+async function doAddFriend() {
+  const el = $('#frEmail');
+  const email = (el ? el.value : '').trim();
+  if (!email) { toast('先填邮箱'); return; }
+  const btn = $('#frAdd');
+  if (btn) { btn.disabled = true; btn.textContent = '找…'; }
+  try {
+    const { data, error } = await Cloud.sb.rpc('add_friend', { p_email: email });
+    if (error) throw error;
+    const res = String(data || '');
+    if (res === 'NOT_FOUND') { toast('没找到这个邮箱，让对方先用这个邮箱注册'); return; }
+    if (res === 'SELF') { toast('不能加自己当好友'); return; }
+    if (res.startsWith('OK:')) {
+      await loadSocial();
+      drawFriendList();
+      if (el) el.value = '';
+      toast('已添加：' + res.slice(3));
+    } else {
+      toast('没加上：' + res);
+    }
+  } catch (e) {
+    toast('添加失败：' + (e.message || e));
+  } finally {
+    if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '添加'; }
+  }
 }
 
 async function syncFromCloud() {
