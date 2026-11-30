@@ -97,6 +97,7 @@ const LS_KEY = 'hclt.v1';
 let S = { lists: [], activeId: null, filter: 'all', query: '' };
 let SEL = new Set();
 let PICK = new Set();
+let VIEW = 'home';   // 'home' = 全部清单总览，'list' = 某份清单里面
 
 function save() {
   save_quiet();
@@ -561,15 +562,58 @@ function visibleItems(list) {
 }
 
 /* ================= 渲染 ================= */
-function render() {
-  const list = cur();
-  if (!list) return;
+function renderHome() {
+  const board = $('#board');
+  if (!S.lists.length) {
+    board.innerHTML = `<div class="empty"><b>还没有任何清单</b><p>点右上角「＋ 清单」建一份，一份清单就是一次采购</p></div>`;
+    return;
+  }
+  board.innerHTML = `<div class="homehead"><h1>全部清单</h1><span class="sub">共 ${S.lists.length} 份</span></div>
+    <div class="homegrid">${S.lists.map(l => {
+      const st = stats(l);
+      const pct = st.total ? Math.round(st.done / st.total * 100) : 0;
+      const full = st.total > 0 && st.done === st.total;
+      return `<article class="lcard ${full ? 'full' : ''}" data-open="${l.id}">
+        <h3>${esc(l.name)}</h3>
+        <div class="lmeta">${esc(l.date)} · ${st.total} 项 · 缺 ${st.short}</div>
+        <div class="lbar"><i style="width:${pct}%"></i></div>
+        <div class="lfoot"><span>已齐 ${st.done}/${st.total}</span><span class="pct">${pct}%</span></div>
+      </article>`;
+    }).join('')}</div>`;
+}
 
-  // 清单标签
-  $('#listTabs').innerHTML = S.lists.map(l => {
-    const n = l.items.length;
-    return `<button class="tab ${l.id === S.activeId ? 'on' : ''}" data-list="${l.id}">${esc(l.name)}<span class="cnt">${n}</span></button>`;
-  }).join('');
+function goHome() {
+  VIEW = 'home';
+  SEL.clear();
+  render();
+}
+
+function openList(id) {
+  S.activeId = id;
+  VIEW = 'list';
+  SEL.clear();
+  save_quiet();
+  render();
+}
+
+function render() {
+  const isHome = VIEW === 'home';
+  const list = cur();
+
+  $('#btnHome').hidden = isHome;
+  $('#btnListMenu').hidden = isHome;
+  $('#btnExport').hidden = isHome;
+  $('#stats').hidden = isHome;
+  const filters = document.querySelector('.filters');
+  if (filters) filters.hidden = isHome;
+  const intake = $('#intake');
+  if (intake) intake.hidden = isHome;
+  const brand = $('#brandText');
+  if (brand) brand.textContent = isHome ? '耗材采购台账' : (list ? list.name : '耗材采购台账');
+  document.title = isHome ? '耗材采购台账' : (list ? list.name + ' · 耗材采购台账' : '耗材采购台账');
+
+  if (isHome) { renderHome(); updateSelbar(); return; }
+  if (!list) return;
 
   // 统计
   const st = stats(list);
@@ -657,13 +701,7 @@ function updateSelbar() {
 }
 
 /* ================= 事件 ================= */
-$('#listTabs').addEventListener('click', e => {
-  const b = e.target.closest('[data-list]');
-  if (!b) return;
-  S.activeId = b.dataset.list;
-  SEL.clear();
-  save(); render();
-});
+$('#btnHome').addEventListener('click', goHome);
 
 $$('.chip').forEach(c => c.addEventListener('click', () => {
   $$('.chip').forEach(x => x.classList.remove('on'));
@@ -675,6 +713,8 @@ $$('.chip').forEach(c => c.addEventListener('click', () => {
 $('#search').addEventListener('input', e => { S.query = e.target.value; render(); });
 
 $('#board').addEventListener('click', e => {
+  const opener = e.target.closest('[data-open]');
+  if (opener) { openList(opener.dataset.open); return; }
   const pick = e.target.closest('[data-act="pick"]');
   if (pick) {
     e.stopPropagation();
@@ -701,6 +741,7 @@ $('#btnNewList').addEventListener('click', () => {
     l.note = $('#nlNote').value.trim();
     S.lists.unshift(l);
     S.activeId = l.id;
+    VIEW = 'list';
     SEL.clear();
     save(); closeSheet(); render();
   }]]);
@@ -1255,6 +1296,7 @@ async function deleteList(list, allDone, st, su) {
   S.lists = S.lists.filter(l => l.id !== list.id);
   if (!S.lists.length) S.lists.push(newList('新建清单'));
   S.activeId = S.lists[0].id;
+  VIEW = 'home';
   SEL.clear();
   save();
   closeSheet();

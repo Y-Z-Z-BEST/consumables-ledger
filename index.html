@@ -48,6 +48,35 @@ input,textarea,select{font-family:inherit;font-size:inherit}
   border-bottom:1px solid var(--line);
 }
 .topbar-in{display:flex;align-items:center;gap:14px;height:58px}
+[hidden]{display:none!important}
+.homeback{
+  border:0;background:#eef0ec;color:var(--ink-2);border-radius:9px;
+  padding:7px 13px;font-size:13.5px;font-weight:600;flex:none;white-space:nowrap;
+  transition:background .15s,color .15s;
+}
+.homeback:hover{background:#e5e8e2;color:var(--ink)}
+.homeback:active{transform:scale(.97)}
+
+/* ---------- 首页：清单总览 ---------- */
+.homehead{display:flex;align-items:baseline;gap:12px;margin:22px 0 14px;padding-left:13px;position:relative}
+.homehead::before{content:'';position:absolute;left:0;top:.22em;bottom:.22em;width:3px;border-radius:2px;background:var(--pri)}
+.homehead h1{margin:0;font-size:19px;font-weight:660;letter-spacing:.2px}
+.homehead .sub{font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.homegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(258px,1fr));gap:13px}
+.lcard{
+  background:var(--panel);border-radius:14px;padding:16px 16px 14px;box-shadow:var(--shadow);
+  cursor:pointer;transition:transform .13s ease,box-shadow .13s ease;
+  display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden;
+}
+.lcard::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--pri);opacity:.85}
+.lcard:hover{transform:translateY(-2px);box-shadow:var(--shadow-h)}
+.lcard h3{margin:0;font-size:15.5px;font-weight:650;line-height:1.4;padding-right:6px}
+.lcard .lmeta{font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.lcard .lbar{height:5px;border-radius:3px;background:#eef0ec;overflow:hidden}
+.lcard .lbar i{display:block;height:100%;background:var(--ok);border-radius:3px;transition:width .3s ease}
+.lcard .lfoot{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--ink-3)}
+.lcard .lfoot .pct{color:var(--pri);font-weight:650;font-variant-numeric:tabular-nums}
+.lcard.full::before{background:var(--ok)}
 .brand{display:flex;align-items:center;gap:9px;flex:none}
 .brand-mark{width:20px;height:20px;border-radius:6px;background:var(--pri);position:relative;flex:none}
 .brand-mark::after{content:'';position:absolute;left:6px;top:6px;width:8px;height:8px;border-radius:2px;background:#dff0e7}
@@ -395,11 +424,11 @@ main.board{padding-top:22px}
 
 <header class="topbar">
   <div class="wrap topbar-in">
+    <button class="homeback" id="btnHome" hidden>‹ 全部清单</button>
     <div class="brand">
       <span class="brand-mark"></span>
-      <span class="brand-text">耗材采购台账</span>
+      <span class="brand-text" id="brandText">耗材采购台账</span>
     </div>
-    <div class="listtabs" id="listTabs"></div>
     <div class="topbar-actions">
       <button class="btn btn-ghost btn-sm" id="btnNewList">＋ 清单</button>
       <button class="btn btn-ghost btn-sm" id="btnListMenu" title="清单设置">⋯</button>
