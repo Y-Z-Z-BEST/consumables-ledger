@@ -140,6 +140,7 @@ function newList(name) {
     note: '',
     createdAt: Date.now(),
     updatedAt: Date.now(),
+    createdBy: (typeof Cloud !== 'undefined' && Cloud.user) ? Cloud.user.id : null,
     items: [],
     invoices: []
   };
@@ -460,7 +461,10 @@ async function loadSocial() {
 function roleOf(listId) {
   if (ROLES[listId]) return ROLES[listId];
   const l = S.lists.find(x => x.id === listId);
-  if (l && Cloud.user && l.createdBy === Cloud.user.id) return 'owner';
+  if (!l) return null;
+  if (l.createdBy && Cloud.user && l.createdBy === Cloud.user.id) return 'owner';
+  if (!cloudActive()) return 'owner';   // 没登录，本机模式全部可编辑
+  if (!l.createdBy) return 'owner';     // 本地刚建、还没上云的清单
   return null;
 }
 
