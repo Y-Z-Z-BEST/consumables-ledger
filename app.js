@@ -100,6 +100,7 @@ let PICK = new Set();
 let VIEW = 'home';   // 'home' = 全部清单总览，'list' = 某份清单里面
 let chatTimer = null;
 let chatPeer = null;
+let CHAT_SUMMARY = {};
 
 function save() {
   save_quiet();
@@ -1980,23 +1981,39 @@ async function afterLogin() {
   }
 }
 
-function openAccountPanel() {
+async function openAccountPanel() {
   const meta = Cloud.user.user_metadata || {};
-  const name = meta.display_name || (Cloud.user.email || '').split('@')[0];
+  let name = meta.display_name || (Cloud.user.email || '').split('@')[0];
+  let nextAt = null;
+  try {
+    const { data } = await Cloud.sb.rpc('my_nickname_info');
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row) {
+      if (row.display_name) name = row.display_name;
+      if (row.next_change_at) nextAt = new Date(row.next_change_at);
+    }
+  } catch (e) { /* 表里还没加列也没关系 */ }
+
+  const canRename = !nextAt || nextAt.getTime() <= Date.now();
   const body = `
     <div class="confirm-box">
       <div class="kv"><span>昵称</span><b>${esc(name)}</b></div>
       <div class="kv"><span>邮箱</span><b>${esc(Cloud.user.email || '')}</b></div>
       <div class="kv"><span>清单</span><b>${S.lists.length} 份</b></div>
+      <div class="kv"><span>下次可改名</span><b>${nextAt ? nextAt.toLocaleDateString('zh-CN') : '随时'}</b></div>
     </div>
     <div class="warnline" style="color:var(--ok);background:#eef7f1">数据实时存在云端，换个设备登录同一账号就能看到同一份。</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" id="btnRename" ${canRename ? '' : 'disabled'}>修改昵称</button>
       <button class="btn btn-ghost btn-sm" id="btnSyncNow">立刻同步一次</button>
       <button class="btn btn-ghost btn-sm" id="btnPushLocal">本机数据推到云端</button>
       <button class="btn btn-danger btn-sm" id="btnSignOut">退出登录</button>
     </div>
   `;
   openSheet('我的账号', body, [['关闭', 'ghost', closeSheet]]);
+
+  const rn = $('#btnRename');
+  if (rn) rn.onclick = () => openRename(name, nextAt);
 
   $('#btnSyncNow').onclick = async () => {
     toast('同步中…');
@@ -2017,7 +2034,76 @@ function openAccountPanel() {
   };
 }
 
+function openRename(current, nextAt) {
+  if (nextAt && nextAt.getTime() > Date.now()) {
+    toast('改名要到 ' + nextAt.toLocaleDateString('zh-CN') + ' 之后');
+    return;
+  }
+  const body = `
+    <div class="field">
+      <label>新昵称</label>
+      <input class="input" id="rnName" value="${esc(current)}" maxlength="24" placeholder="最多 24 个字">
+    </div>
+    <div class="warnline" style="color:var(--ink-3);background:#f4f6f2">改完 30 天内不能再改。昵称只影响显示，登录还是用邮箱。</div>
+  `;
+  openSheet('修改昵称', body, [
+    ['取消', 'ghost', closeSheet],
+    ['确定', 'primary', async () => {
+      const v = $('#rnName').value.trim();
+      if (!v) { toast('昵称不能为空'); return; }
+      try {
+        const { data, error } = await Cloud.sb.rpc('change_nickname', { p_name: v });
+        if (error) throw error;
+        const res = String(data || '');
+        if (res === 'OK') {
+          try {
+            const { data: up } = await Cloud.sb.auth.updateUser({ data: { display_name: v } });
+            if (up && up.user) Cloud.user = up.user;
+          } catch (e) { /* 元数据同步失败不影响主体 */ }
+          updateAccountBtn();
+          closeSheet();
+          toast('昵称已改成「' + v + '」');
+          await loadSocial();
+          render();
+        } else if (res.indexOf('TOO_SOON:') === 0) {
+          toast('一个月只能改一次，下次是 ' + res.slice(9));
+        } else if (res === 'TOO_LONG') {
+          toast('昵称最多 24 个字');
+        } else if (res === 'EMPTY') {
+          toast('昵称不能为空');
+        } else {
+          toast('没改成：' + res);
+        }
+      } catch (e) {
+        toast('改名失败：' + (e.message || e));
+      }
+    }]
+  ]);
+  setTimeout(() => { const el = $('#rnName'); if (el) { el.focus(); el.select(); } }, 60);
+}
+
 /* ================= 好友界面 ================= */
+async function loadChatSummary() {
+  CHAT_SUMMARY = {};
+  if (!cloudActive()) return;
+  const me = Cloud.user.id;
+  try {
+    const { data } = await Cloud.sb
+      .from('messages')
+      .select('sender_id,receiver_id,body,created_at,read_at')
+      .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
+      .order('created_at', { ascending: false })
+      .limit(400);
+    for (const m of (data || [])) {
+      const other = m.sender_id === me ? m.receiver_id : m.sender_id;
+      if (!CHAT_SUMMARY[other]) CHAT_SUMMARY[other] = { last: '', at: null, unread: 0 };
+      const s = CHAT_SUMMARY[other];
+      if (!s.last) { s.last = m.body; s.at = m.created_at; }
+      if (m.receiver_id === me && !m.read_at) s.unread++;
+    }
+  } catch (e) { console.warn('聊天摘要加载失败', e); }
+}
+
 function openFriends() {
   if (!cloudActive()) { toast('先登录才能加好友'); return; }
   const body = `
@@ -2030,7 +2116,7 @@ function openFriends() {
     </div>
     <div class="field">
       <div class="sec-title">我的好友 <span class="n" id="frCount">${FRIENDS.length} 位</span></div>
-      <div class="picklist" id="frList" style="max-height:280px"></div>
+      <div class="frlist" id="frList"></div>
     </div>
   `;
   openSheet('好友', body, [['关闭', 'ghost', closeSheet]]);
@@ -2039,6 +2125,7 @@ function openFriends() {
   if (addBtn) addBtn.onclick = doAddFriend;
   const em = $('#frEmail');
   if (em) em.addEventListener('keydown', e => { if (e.key === 'Enter') doAddFriend(); });
+  loadChatSummary().then(() => drawFriendList());
 }
 
 function drawFriendList() {
@@ -2050,13 +2137,28 @@ function drawFriendList() {
     box.innerHTML = `<div class="inv-empty">还没有好友，上面输入对方的注册邮箱加一个</div>`;
     return;
   }
-  box.innerHTML = FRIENDS.map(f => `
-    <div class="pickrow" style="cursor:default">
-      <span class="cbox" style="background:var(--pri-soft);border-color:var(--pri-soft);color:var(--pri)">✓</span>
-      <span class="nm">${esc(f.name)}<span style="color:var(--ink-3);font-size:12px"> · ${esc(f.email)}</span></span>
+  box.innerHTML = FRIENDS.map(f => {
+    const s = CHAT_SUMMARY[f.id] || {};
+    const preview = s.last ? esc(String(s.last).slice(0, 60)) : '<i style="color:var(--ink-3)">还没聊过</i>';
+    let when = '';
+    if (s.at) {
+      const d = new Date(s.at);
+      const now = new Date();
+      when = d.toDateString() === now.toDateString()
+        ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+        : (d.getMonth() + 1) + '/' + d.getDate();
+    }
+    return `<div class="frrow">
+      <span class="fr-avatar">${esc((f.name || '?').slice(0, 1))}</span>
+      <span class="fr-main">
+        <b>${esc(f.name)}${s.unread ? `<span class="badge">${s.unread > 99 ? '99+' : s.unread}</span>` : ''}</b>
+        <small>${preview}</small>
+      </span>
+      <span class="fr-time">${when}</span>
       <button class="btn btn-ghost btn-sm" data-chat="${f.id}">聊天</button>
       <button class="btn btn-text btn-sm" data-delfriend="${f.id}">移除</button>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   box.querySelectorAll('[data-chat]').forEach(b => {
     b.onclick = () => {
       const f = FRIENDS.find(x => x.id === b.dataset.chat);
@@ -2119,6 +2221,7 @@ function openChat(friend) {
   `;
   openSheet(friend.name, body, [['关闭', 'ghost', closeSheet]]);
   loadMessages(friend, false);
+  markRead(friend);
   if (chatTimer) clearInterval(chatTimer);
   chatTimer = setInterval(() => {
     if (!document.querySelector('#chatList')) { clearInterval(chatTimer); chatTimer = null; return; }
@@ -2132,8 +2235,19 @@ function openChat(friend) {
   });
 }
 
-async function loadMessages(friend, silent) {
+async function markRead(friend) {
   if (!cloudActive() || !friend) return;
+  const me = Cloud.user.id;
+  try {
+    await Cloud.sb.from('messages')
+      .update({ read_at: new Date().toISOString() })
+      .eq('receiver_id', me)
+      .eq('sender_id', friend.id)
+      .is('read_at', null);
+  } catch (e) { /* 读不到就算了 */ }
+}
+
+async function loadMessages(friend, silent) {  if (!cloudActive() || !friend) return;
   const me = Cloud.user.id;
   const { data, error } = await Cloud.sb
     .from('messages')
