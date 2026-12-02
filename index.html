@@ -438,6 +438,25 @@ main.board{padding-top:22px}
 .adminline{margin:7px 0 0;font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .adminline b{color:var(--ink-2);font-weight:600}
 
+/* ---------- 管理员信息条 ---------- */
+.adminbar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  background:var(--panel);border-radius:12px;padding:10px 14px;margin-top:18px;
+  box-shadow:var(--shadow);cursor:pointer;transition:box-shadow .15s;
+  font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums;
+}
+.adminbar:hover{box-shadow:var(--shadow-h)}
+.adminbar .ab-tag{
+  background:var(--pri);color:#fff;border-radius:6px;padding:1px 8px;font-size:11.5px;font-weight:600;
+}
+.adminbar .ab-item b{color:var(--ink);font-weight:660}
+.adminbar .ab-sep{color:#d5dad3}
+.adminbar .ab-more{margin-left:auto;color:var(--pri);font-weight:600;font-size:12.5px}
+@media (max-width:640px){
+  .adminbar{font-size:12px;gap:6px;padding:9px 12px;margin-top:13px}
+  .adminbar .ab-sep{display:none}
+}
+
 /* ---------- 提示条 ---------- */
 .toast{
   position:fixed;left:50%;top:70px;transform:translate(-50%,-20px);z-index:120;

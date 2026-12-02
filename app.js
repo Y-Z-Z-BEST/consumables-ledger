@@ -101,6 +101,19 @@ let VIEW = 'home';   // 'home' = 全部清单总览，'list' = 某份清单里�
 let chatTimer = null;
 let chatPeer = null;
 let CHAT_SUMMARY = {};
+let ADMIN_STATS = null;
+
+async function loadAdminStats() {
+  ADMIN_STATS = null;
+  if (!cloudActive()) return;
+  try {
+    const { data: ad } = await Cloud.sb.rpc('is_admin');
+    if (!ad) return;
+    const { data, error } = await Cloud.sb.rpc('admin_stats');
+    if (error) return;
+    ADMIN_STATS = typeof data === 'string' ? JSON.parse(data) : data;
+  } catch (e) { ADMIN_STATS = null; }
+}
 
 function save() {
   save_quiet();
@@ -398,6 +411,7 @@ async function pullAll() {
   if (!S.lists.some(l => l.id === S.activeId)) S.activeId = S.lists[0] ? S.lists[0].id : null;
   save_quiet();
   await loadSocial();
+  await loadAdminStats();
   return true;
 }
 
@@ -646,13 +660,40 @@ function visibleItems(list) {
 }
 
 /* ================= 渲染 ================= */
+function adminBarHTML(s) {
+  const MB = 1024 * 1024, GB = MB * 1024;
+  const fmt = n => {
+    n = Number(n) || 0;
+    return n >= GB ? (n / GB).toFixed(2) + ' GB' : n >= MB ? (n / MB).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+  };
+  const sLeft = Math.max(0, GB - (s.storage_bytes || 0));
+  const dLeft = Math.max(0, 500 * MB - (s.db_bytes || 0));
+  return `<div class="adminbar" id="adminBar" title="点开看详情">
+    <span class="ab-tag">管理员</span>
+    <span class="ab-item"><b>${s.users || 0}</b> 用户</span>
+    <span class="ab-sep">·</span>
+    <span class="ab-item">存储剩 <b>${fmt(sLeft)}</b></span>
+    <span class="ab-sep">·</span>
+    <span class="ab-item">数据库剩 <b>${fmt(dLeft)}</b></span>
+    <span class="ab-more">详情 ›</span>
+  </div>`;
+}
+
+function bindAdminBar() {
+  const bar = $('#adminBar');
+  if (bar) bar.onclick = () => openAdminPanel();
+}
+
 function renderHome() {
   const board = $('#board');
+  const adminBar = ADMIN_STATS ? adminBarHTML(ADMIN_STATS) : '';
+
   if (!S.lists.length) {
-    board.innerHTML = `<div class="empty"><b>还没有任何清单</b><p>点右上角「＋ 清单」建一份，一份清单就是一次采购</p></div>`;
+    board.innerHTML = adminBar + `<div class="empty"><b>还没有任何清单</b><p>点右上角「＋ 清单」建一份，一份清单就是一次采购</p></div>`;
+    bindAdminBar();
     return;
   }
-  board.innerHTML = `<div class="homehead"><h1>全部清单</h1><span class="sub">共 ${S.lists.length} 份</span></div>
+  board.innerHTML = adminBar + `<div class="homehead"><h1>全部清单</h1><span class="sub">共 ${S.lists.length} 份</span></div>
     <div class="homegrid">${S.lists.map(l => {
       const st = stats(l);
       const pct = st.total ? Math.round(st.done / st.total * 100) : 0;
@@ -664,6 +705,7 @@ function renderHome() {
         <div class="lfoot"><span>已齐 ${st.done}/${st.total}</span><span class="pct">${pct}%</span></div>
       </article>`;
     }).join('')}</div>`;
+  bindAdminBar();
 }
 
 function goHome() {
