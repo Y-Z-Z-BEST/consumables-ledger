@@ -1883,10 +1883,10 @@ function drawAuthFields(mode) {
   const hint = $('#authHint');
   if (mode === 'login') {
     box.innerHTML = `
-      <div class="field"><label>邮箱</label><input class="input" id="auEmail" type="email" autocomplete="username" placeholder="you@example.com"></div>
+      <div class="field"><label>邮箱或账号</label><input class="input" id="auEmail" autocomplete="username" placeholder="凤梨 或 you@example.com"></div>
       <div class="field"><label>密码</label><input class="input" id="auPass" type="password" autocomplete="current-password"></div>
     `;
-    if (hint) hint.textContent = '还没有账号？切到「用邀请码注册」。';
+    if (hint) hint.textContent = '输账号名也能登（如果有设的话）。还没有账号？切到「用邀请码注册」。';
   } else {
     box.innerHTML = `
       <div class="field"><label>昵称</label><input class="input" id="auName" placeholder="社团里怎么称呼您"></div>
@@ -1930,7 +1930,19 @@ async function submitAuth() {
 
   try {
     if (AUTH_MODE === 'login') {
-      await Cloud.signIn(email, pass);
+      let realEmail = email;
+      if (email.indexOf('@') < 0) {
+        try {
+          const { data } = await Cloud.sb.rpc('email_of_login', { p_login: email });
+          const found = Array.isArray(data) ? data[0] : data;
+          if (!found) { toast('没有「' + email + '」这个账号'); return; }
+          realEmail = found;
+        } catch (e) {
+          toast('查账号失败：' + (e.message || e));
+          return;
+        }
+      }
+      await Cloud.signIn(realEmail, pass);
       closeSheet();
       updateAccountBtn();
       await afterLogin();
@@ -1994,6 +2006,12 @@ async function openAccountPanel() {
     }
   } catch (e) { /* 表里还没加列也没关系 */ }
 
+  let isAdmin = false;
+  try {
+    const { data: ad } = await Cloud.sb.rpc('is_admin');
+    isAdmin = !!ad;
+  } catch (e) { /* 没这个函数就是还没跑 SQL */ }
+
   const canRename = !nextAt || nextAt.getTime() <= Date.now();
   const body = `
     <div class="confirm-box">
@@ -2005,6 +2023,7 @@ async function openAccountPanel() {
     <div class="warnline" style="color:var(--ok);background:#eef7f1">数据实时存在云端，换个设备登录同一账号就能看到同一份。</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" id="btnRename" ${canRename ? '' : 'disabled'}>修改昵称</button>
+      ${isAdmin ? `<button class="btn btn-primary btn-sm" id="btnAdmin">管理面板</button>` : ''}
       <button class="btn btn-ghost btn-sm" id="btnSyncNow">立刻同步一次</button>
       <button class="btn btn-ghost btn-sm" id="btnPushLocal">本机数据推到云端</button>
       <button class="btn btn-danger btn-sm" id="btnSignOut">退出登录</button>
@@ -2014,6 +2033,8 @@ async function openAccountPanel() {
 
   const rn = $('#btnRename');
   if (rn) rn.onclick = () => openRename(name, nextAt);
+  const ab = $('#btnAdmin');
+  if (ab) ab.onclick = () => openAdminPanel();
 
   $('#btnSyncNow').onclick = async () => {
     toast('同步中…');
@@ -2080,6 +2101,71 @@ function openRename(current, nextAt) {
     }]
   ]);
   setTimeout(() => { const el = $('#rnName'); if (el) { el.focus(); el.select(); } }, 60);
+}
+
+/* ================= 管理面板 ================= */
+async function openAdminPanel() {
+  openSheet('管理员面板', `<div id="adminBody"><div class="chatempty">读统计中…</div></div>`,
+    [['关闭', 'ghost', closeSheet]], { wide: true });
+  try {
+    const { data, error } = await Cloud.sb.rpc('admin_stats');
+    if (error) throw error;
+    const s = typeof data === 'string' ? JSON.parse(data) : data;
+    renderAdminStats(s);
+  } catch (e) {
+    const box = $('#adminBody');
+    if (box) {
+      box.innerHTML = `<div class="warnline">读不到统计：${esc(e.message || e)}<br><br>如果提示 not_admin 或者函数不存在，说明 supabase/admin.sql 还没跑，先把那段跑了。</div>`;
+    }
+  }
+}
+
+function renderAdminStats(s) {
+  const KB = 1024, MB = KB * 1024, GB = MB * 1024;
+  const fmt = n => {
+    n = Number(n) || 0;
+    return n >= GB ? (n / GB).toFixed(2) + ' GB'
+      : n >= MB ? (n / MB).toFixed(1) + ' MB'
+      : n >= KB ? Math.round(n / KB) + ' KB' : '0 KB';
+  };
+  const storageQuota = GB;
+  const dbQuota = 500 * MB;
+  const sp = Math.min(100, Math.round((s.storage_bytes || 0) / storageQuota * 100));
+  const dp = Math.min(100, Math.round((s.db_bytes || 0) / dbQuota * 100));
+  const barColor = p => p >= 90 ? 'var(--miss)' : p >= 70 ? 'var(--short)' : 'var(--ok)';
+
+  const box = $('#adminBody');
+  if (!box) return;
+  box.innerHTML = `
+    <div class="statgrid">
+      <div class="statbox"><b>${s.users || 0}</b><span>注册用户 · 管理员 ${s.admins || 0}</span></div>
+      <div class="statbox"><b>${s.lists || 0}</b><span>清单总数</span></div>
+      <div class="statbox"><b>${s.items || 0}</b><span>物品条目</span></div>
+      <div class="statbox"><b>${s.messages || 0}</b><span>聊天消息</span></div>
+    </div>
+
+    <div class="field">
+      <div class="sec-title">文件存储 <span class="n">${s.storage_files || 0} 个文件</span></div>
+      <div class="bar" style="height:7px"><i style="width:${sp}%;background:${barColor(sp)}"></i></div>
+      <p class="adminline">已用 <b>${fmt(s.storage_bytes)}</b> / 免费 1 GB，还剩 <b>${fmt(Math.max(0, storageQuota - (s.storage_bytes || 0)))}</b></p>
+    </div>
+
+    <div class="field">
+      <div class="sec-title">数据库</div>
+      <div class="bar" style="height:7px"><i style="width:${dp}%;background:${barColor(dp)}"></i></div>
+      <p class="adminline">已用 <b>${fmt(s.db_bytes)}</b> / 免费 500 MB</p>
+    </div>
+
+    <div class="confirm-box">
+      <div class="kv"><span>发票</span><b>${s.invoices || 0} 张</b></div>
+      <div class="kv"><span>实物照</span><b>${s.photos || 0} 张</b></div>
+      <div class="kv"><span>好友关系</span><b>${s.friendships || 0} 条</b></div>
+    </div>
+
+    <div class="warnline" style="color:var(--ink-3);background:#f4f6f2">
+      空间快满就删掉已经齐全的老清单，照片和发票会一并清掉。数据库 500 MB 一般用不完。
+    </div>
+  `;
 }
 
 /* ================= 好友界面 ================= */
